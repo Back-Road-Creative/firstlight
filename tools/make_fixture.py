@@ -11,7 +11,13 @@ contents are identical on every run (the bytes can differ between SQLite version
     night 30       one raised night with no cause (tag it "Alcohol" in tests)
     nights 44-45   two raised nights in a row (an illness)
     night 40       time zone moves from UTC-5 to UTC+0 (travel)
-    every night    one blood-oxygen reading; steps from a phone and a watch
+    night 52       a broken night: 80 minutes awake after midnight
+    every night    one blood-oxygen reading; steps from a phone and a watch;
+                   distance and active calories from the watch
+    some days      an afternoon nap (every 6th day), a weigh-in with body fat (every 9th)
+
+The extras use their own random generator (rnd2), so adding them left the original
+nights, heart rates and steps exactly as they were.
 """
 import os, random, sqlite3, sys, uuid
 from datetime import datetime, timedelta, timezone
@@ -21,6 +27,7 @@ OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '..', 'test', 'fi
 START = datetime(2026, 1, 5, tzinfo=timezone.utc)   # first evening (date only matters)
 NIGHTS = 60
 rnd = random.Random(20260105)
+rnd2 = random.Random(52)   # extras only, so the original data is unchanged
 
 def ms(dt): return int(dt.timestamp() * 1000)
 
@@ -32,6 +39,7 @@ apps = [(1, 'com.sec.android.app.shealth', 'Samsung Health'), (2, 'com.android.h
 db.executemany('insert into application_info_table (row_id, package_name, app_name) values (?,?,?)', apps)
 
 def rid(): return uuid.UUID(int=rnd.getrandbits(128)).bytes
+def rid2(): return uuid.UUID(int=rnd2.getrandbits(128)).bytes
 
 hr_parent = 0
 def add_hr(t0, t1, base, wobble):
@@ -68,6 +76,9 @@ for n in range(NIGHTS):
         nxt = min(wake, t + timedelta(minutes=30))
         stages.append((sid, ms(t), ms(nxt), rnd.choices([1, 4, 5, 6], [8, 55, 15, 22])[0]))
         t = nxt
+    if n == 52:   # awake from 2 h to 3 h 20 min after bedtime
+        a, b = ms(bed + timedelta(hours=2)), ms(bed + timedelta(hours=3, minutes=20))
+        stages = [(x[0], x[1], x[2], 1 if x[1] < b and x[2] > a else x[3]) for x in stages]
     db.executemany('insert into sleep_stages_table values (?,?,?,?)', stages)
     add_hr(bed, wake, night_hr, 3)
     # daytime heart rate until the next bedtime
@@ -85,6 +96,20 @@ for n in range(NIGHTS):
     if n % 9 == 0:
         db.execute('insert into weight_record_table (uuid, app_info_id, time, zone_offset, local_date, weight) values (?,?,?,?,?,?)',
                    (rid(), 1, ms(wake + timedelta(minutes=20)), off, local_date, 81000 + rnd.randint(-800, 800)))
+        db.execute('insert into body_fat_record_table (uuid, app_info_id, time, zone_offset, local_date, percentage) values (?,?,?,?,?,?)',
+                   (rid2(), 1, ms(wake + timedelta(minutes=20)), off, local_date, round(rnd2.uniform(21.0, 23.0), 1)))
+    # distance (metres) and active calories (Health Connect stores small calories) by hour, watch only
+    for h in range(12):
+        t0 = wake + timedelta(hours=1 + h); cnt = target // 12
+        db.execute('insert into distance_record_table (uuid, app_info_id, start_time, start_zone_offset, end_time, end_zone_offset, local_date, distance) values (?,?,?,?,?,?,?,?)',
+                   (rid2(), 1, ms(t0), off, ms(t0 + timedelta(minutes=59)), off, local_date, round(cnt * 0.75, 1)))
+        db.execute('insert into active_calories_burned_record_table (uuid, app_info_id, start_time, start_zone_offset, end_time, end_zone_offset, local_date, energy) values (?,?,?,?,?,?,?,?)',
+                   (rid2(), 1, ms(t0), off, ms(t0 + timedelta(minutes=59)), off, local_date, round(cnt * 40 + rnd2.uniform(0, 3000))))
+    if n % 6 == 2:   # a 25-50 minute afternoon nap
+        ns = wake + timedelta(hours=7); ne = ns + timedelta(minutes=rnd2.randint(25, 50))
+        cur2 = db.execute('insert into sleep_session_record_table (uuid, app_info_id, start_time, start_zone_offset, end_time, end_zone_offset, local_date) values (?,?,?,?,?,?,?)',
+                          (rid2(), 1, ms(ns), off, ms(ne), off, local_date))
+        db.execute('insert into sleep_stages_table values (?,?,?,?)', (cur2.lastrowid, ms(ns), ms(ne), 4))
     if n % 7 == 3:
         s = wake + timedelta(hours=9)
         db.execute('insert into exercise_session_record_table (uuid, app_info_id, start_time, start_zone_offset, end_time, end_zone_offset, local_date, exercise_type) values (?,?,?,?,?,?,?,?)',

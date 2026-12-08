@@ -1,14 +1,17 @@
-Health: REST - your heart rate is well above normal, plus second raised night in a row (Fri Feb 20)
+REST · Sleep 7.3 h · HR high · Fri Feb 20
 
-TODAY: REST - your heart rate is well above normal, plus second raised night in a row.
-  Stay low-key: short gentle walks at most, fluids, early night.
+REST · Heart rate high + second raised night · Fri Feb 20
+Stay low-key: short gentle walks at most, fluids, early night.
 
-Recovery: STRAINED - sleeping heart rate 71 vs your normal 58 (raised from 64, strained from 66).
-Sleep: 7.3 h asleep of 7.8 h in bed (0.5 h awake). Debt over 3 nights: 0.7 h.
-Bedtime varied by 0.4 h this week. Tonight: aim to be asleep by 9:45 PM.
-Steps yesterday: 2,496 (your usual 10,704).
+  Heart         71 bpm   high         usual 58
+  Sleep         7.3 h    a bit short  deep 2.5 · REM 2.3
+  3-night debt  0.0 h    low          need 7.5 h/night
 
-Rule: heart rate at least 2x your usual spread above normal, with a second signal. Rule-based comparison with your own history; not medical advice.
+Last 7 nights     Sa   Su   Mo   Tu   We   Th   Fr
+  Heart           61   54   59   61   56   64   71
+  Sleep (h)      7.3  7.7  7.0  6.0  7.6  6.8  7.3
+Tonight: asleep by 10:30 PM
+
 How do you feel today?
   Good: https://script.google.com/macros/s/EXAMPLE/exec?tag=Good&date=2026-02-20
   OK: https://script.google.com/macros/s/EXAMPLE/exec?tag=OK&date=2026-02-20
@@ -19,3 +22,18 @@ Anything behind last night?
   Late meal: https://script.google.com/macros/s/EXAMPLE/exec?tag=Late%20meal&date=2026-02-20
   Stress: https://script.google.com/macros/s/EXAMPLE/exec?tag=Stress&date=2026-02-20
   Travel: https://script.google.com/macros/s/EXAMPLE/exec?tag=Travel&date=2026-02-20
+
+Details
+  In bed              7.8 h (7.3 asleep, 0.5 awake)
+  Asleep / up         10:07 PM to 5:54 AM
+  Wake-ups            1 (longest 30 min)
+  Nap yesterday       0.8 h (counted in the debt)
+  Blood oxygen        95% (usual 96%)
+  Daytime resting HR  70 bpm (usual 70)
+  Steps yesterday     2,496 (usual 10,704)
+  Active calories     115 kcal (usual 446)
+  Distance yesterday  1.2 mi
+  Bedtime spread      0.4 h over 7 nights
+  Heart thresholds    raised from 64, high from 66
+
+Rule: heart rate at least 2x your usual spread above normal, with a second signal. Compares you with your own history. Not medical advice. firstlight 1.1.0
