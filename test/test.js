@@ -178,7 +178,14 @@ function appsScript(o) {
   const sheet = { getLastRow: () => env.rows.length, appendRow: x => env.rows.push(x), setName() {}, setFrozenRows() {},
     getRange: (a, b, n, m) => ({ getValues: () => env.rows.slice(a - 1, a - 1 + n).map(x => x.slice(b - 1, b - 1 + m)), setNumberFormat() {}, setValues() {} }),
     getParent: () => ({ getSpreadsheetTimeZone: () => 'UTC' }) };
-  const ctx = { console, Logger: { log() {} },
+  // Pin the clock to the export's morning: maybeAlertNoExport_ reads Date.now(), so with the real
+  // clock this suite failed every afternoon (UTC) with a 'no export today' email.
+  env.now = o.now === undefined ? env.lastUpdated + 30 * 60 * 1000 : o.now;
+  class FixedDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(env.now); }
+    static now() { return env.now; }
+  }
+  const ctx = { console, Date: FixedDate, Logger: { log() {} },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in env.props ? env.props[k] : null), setProperty: (k, v) => { env.props[k] = String(v); } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     DriveApp: { getFoldersByName: () => { let d = false; return { hasNext: () => !d, next: () => { d = true; return folder; } }; }, getFolderById: () => folder, getFileById: () => ({ moveTo() {}, isTrashed: () => false }) },
