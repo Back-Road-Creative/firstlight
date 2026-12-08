@@ -60,7 +60,7 @@ The rules, thresholds and limits are in [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS
 
 ```bash
 npm test                 # builds dist/Code.gs and runs every test on the synthetic export
-python3 tools/make_fixture.py   # rebuilds test/fixture/ (byte-identical on every run)
+python3 tools/make_fixture.py   # rebuilds test/fixture/ (same contents on every run)
 ```
 
 | Path | Contents |

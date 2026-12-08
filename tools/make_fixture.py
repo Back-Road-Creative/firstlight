@@ -5,7 +5,7 @@
 
 Nothing here comes from a real person. The tables use Health Connect's own layout
 (tools/schema.sql), filled with 60 made-up nights from a fixed random seed, so the
-file is identical on every run. The story the data tells, by night number (0-59):
+contents are identical on every run (the bytes can differ between SQLite versions). The story the data tells, by night number (0-59):
 
     night 18       a short night (4.3 h in bed)
     night 30       one raised night with no cause (tag it "Alcohol" in tests)

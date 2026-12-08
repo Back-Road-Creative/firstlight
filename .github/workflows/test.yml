@@ -15,7 +15,8 @@ jobs:
       - name: Fixture is reproducible
         run: |
           python3 tools/make_fixture.py /tmp/fixture.db
-          cmp /tmp/fixture.db test/fixture/health_connect_export.db
+          # Compare contents, not bytes: SQLite versions lay out the same data differently.
+          python3 -c "import sqlite3,sys; d=lambda p: list(sqlite3.connect(p).iterdump()); sys.exit(d('/tmp/fixture.db') != d('test/fixture/health_connect_export.db'))"
       - name: Tests
         run: npm test
       - name: One-file build is up to date
