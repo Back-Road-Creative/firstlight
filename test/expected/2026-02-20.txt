@@ -1,0 +1,21 @@
+Health: REST - your heart rate is well above normal, plus second raised night in a row (Fri Feb 20)
+
+TODAY: REST - your heart rate is well above normal, plus second raised night in a row.
+  Stay low-key: short gentle walks at most, fluids, early night.
+
+Recovery: STRAINED - sleeping heart rate 71 vs your normal 58 (raised from 64, strained from 66).
+Sleep: 7.3 h asleep of 7.8 h in bed (0.5 h awake). Debt over 3 nights: 0.7 h.
+Bedtime varied by 0.4 h this week. Tonight: aim to be asleep by 9:45 PM.
+Steps yesterday: 2,496 (your usual 10,704).
+
+Rule: heart rate at least 2x your usual spread above normal, with a second signal. Rule-based comparison with your own history; not medical advice.
+How do you feel today?
+  Good: https://script.google.com/macros/s/EXAMPLE/exec?tag=Good&date=2026-02-20
+  OK: https://script.google.com/macros/s/EXAMPLE/exec?tag=OK&date=2026-02-20
+  Rough: https://script.google.com/macros/s/EXAMPLE/exec?tag=Rough&date=2026-02-20
+Anything behind last night?
+  Sick: https://script.google.com/macros/s/EXAMPLE/exec?tag=Sick&date=2026-02-20
+  Alcohol: https://script.google.com/macros/s/EXAMPLE/exec?tag=Alcohol&date=2026-02-20
+  Late meal: https://script.google.com/macros/s/EXAMPLE/exec?tag=Late%20meal&date=2026-02-20
+  Stress: https://script.google.com/macros/s/EXAMPLE/exec?tag=Stress&date=2026-02-20
+  Travel: https://script.google.com/macros/s/EXAMPLE/exec?tag=Travel&date=2026-02-20

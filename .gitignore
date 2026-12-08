@@ -1,0 +1,7 @@
+node_modules/
+# Never commit a real export. The only database here is the synthetic test fixture.
+*.zip
+*.db
+!test/fixture/health_connect_export.db
+.clasp.json
+.clasprc.json

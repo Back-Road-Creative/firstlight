@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Build a synthetic Health Connect export for tests and demos.
+
+    python3 tools/make_fixture.py test/fixture/health_connect_export.db
+
+Nothing here comes from a real person. The tables use Health Connect's own layout
+(tools/schema.sql), filled with 60 made-up nights from a fixed random seed, so the
+file is identical on every run. The story the data tells, by night number (0-59):
+
+    night 18       a short night (4.3 h in bed)
+    night 30       one raised night with no cause (tag it "Alcohol" in tests)
+    nights 44-45   two raised nights in a row (an illness)
+    night 40       time zone moves from UTC-5 to UTC+0 (travel)
+    every night    one blood-oxygen reading; steps from a phone and a watch
+"""
+import os, random, sqlite3, sys, uuid
+from datetime import datetime, timedelta, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '..', 'test', 'fixture', 'health_connect_export.db')
+START = datetime(2026, 1, 5, tzinfo=timezone.utc)   # first evening (date only matters)
+NIGHTS = 60
+rnd = random.Random(20260105)
+
+def ms(dt): return int(dt.timestamp() * 1000)
+
+os.makedirs(os.path.dirname(os.path.abspath(OUT)), exist_ok=True)
+if os.path.exists(OUT): os.remove(OUT)
+db = sqlite3.connect(OUT)
+db.executescript(open(os.path.join(HERE, 'schema.sql')).read())
+apps = [(1, 'com.sec.android.app.shealth', 'Samsung Health'), (2, 'com.android.healthconnect.phone', None)]
+db.executemany('insert into application_info_table (row_id, package_name, app_name) values (?,?,?)', apps)
+
+def rid(): return uuid.UUID(int=rnd.getrandbits(128)).bytes
+
+hr_parent = 0
+def add_hr(t0, t1, base, wobble):
+    """One heart-rate reading a minute between t0 and t1."""
+    global hr_parent
+    db.execute('insert into heart_rate_record_table (uuid, app_info_id, start_time, end_time, start_zone_offset, end_zone_offset, local_date) values (?,?,?,?,?,?,?)',
+               (rid(), 1, ms(t0), ms(t1), 0, 0, 0))
+    hr_parent = db.execute('select last_insert_rowid()').fetchone()[0]
+    t = t0; rows = []
+    while t < t1:
+        rows.append((hr_parent, max(40, round(base + rnd.gauss(0, wobble))), ms(t)))
+        t += timedelta(minutes=1)
+    db.executemany('insert into heart_rate_record_series_table values (?,?,?)', rows)
+
+for n in range(NIGHTS):
+    off = -5 * 3600 if n < 40 else 0
+    tz = timezone(timedelta(seconds=off))
+    day = (START + timedelta(days=n)).date()
+    # evening local time 22:00-23:30, wake 06:15-07:45
+    bed = datetime(day.year, day.month, day.day, 22, 0, tzinfo=tz) + timedelta(minutes=rnd.randint(0, 90))
+    hours = rnd.uniform(7.6, 9.0)
+    if n == 18: hours = 4.3
+    wake = bed + timedelta(hours=hours)
+    night_hr = 57 + rnd.gauss(0, 2.5)
+    if n == 30: night_hr += 12
+    if n in (44, 45): night_hr += 11 if n == 44 else 16
+
+    cur = db.execute('insert into sleep_session_record_table (uuid, app_info_id, start_time, start_zone_offset, end_time, end_zone_offset, local_date) values (?,?,?,?,?,?,?)',
+                     (rid(), 1, ms(bed), off, ms(wake), off, (wake + timedelta(seconds=off)).date().toordinal() - 719163))
+    sid = cur.lastrowid
+    # stages in 30-minute blocks: awake 1, light 4, deep 5, REM 6
+    t = bed; stages = []
+    while t < wake:
+        nxt = min(wake, t + timedelta(minutes=30))
+        stages.append((sid, ms(t), ms(nxt), rnd.choices([1, 4, 5, 6], [8, 55, 15, 22])[0]))
+        t = nxt
+    db.executemany('insert into sleep_stages_table values (?,?,?,?)', stages)
+    add_hr(bed, wake, night_hr, 3)
+    # daytime heart rate until the next bedtime
+    add_hr(wake, wake + timedelta(hours=14), 74, 8)
+    db.execute('insert into oxygen_saturation_record_table (uuid, app_info_id, time, zone_offset, local_date, percentage) values (?,?,?,?,?,?)',
+               (rid(), 1, ms(bed + timedelta(hours=3)), off, 0, round(rnd.uniform(94.5, 97.5), 1)))
+    # steps by hour, from the watch app and (fewer) from the phone
+    local_date = (wake + timedelta(seconds=off)).date().toordinal() - 719163
+    target = rnd.randint(7000, 14000) if n != 44 else 2500
+    for h in range(12):
+        t0 = wake + timedelta(hours=1 + h); cnt = target // 12
+        for app, share in ((1, 1.0), (2, 0.7)):
+            db.execute('insert into steps_record_table (uuid, app_info_id, start_time, start_zone_offset, end_time, end_zone_offset, local_date, count) values (?,?,?,?,?,?,?,?)',
+                       (rid(), app, ms(t0), off, ms(t0 + timedelta(minutes=59)), off, local_date, int(cnt * share)))
+    if n % 9 == 0:
+        db.execute('insert into weight_record_table (uuid, app_info_id, time, zone_offset, local_date, weight) values (?,?,?,?,?,?)',
+                   (rid(), 1, ms(wake + timedelta(minutes=20)), off, local_date, 81000 + rnd.randint(-800, 800)))
+    if n % 7 == 3:
+        s = wake + timedelta(hours=9)
+        db.execute('insert into exercise_session_record_table (uuid, app_info_id, start_time, start_zone_offset, end_time, end_zone_offset, local_date, exercise_type) values (?,?,?,?,?,?,?,?)',
+                   (rid(), 1, ms(s), off, ms(s + timedelta(minutes=45)), off, local_date, 79))
+
+db.commit(); db.execute('vacuum'); db.close()
+print('wrote', OUT)

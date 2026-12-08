@@ -1,0 +1,22 @@
+name: test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fixture is reproducible
+        run: |
+          python3 tools/make_fixture.py /tmp/fixture.db
+          cmp /tmp/fixture.db test/fixture/health_connect_export.db
+      - name: Tests
+        run: npm test
+      - name: One-file build is up to date
+        run: git diff --exit-code dist/
