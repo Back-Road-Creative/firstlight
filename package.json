@@ -1,6 +1,6 @@
 {
   "name": "firstlight",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A free morning email that compares last night's sleep and heart rate with your own normal, from your phone's Health Connect export. Runs in your own Google account.",
   "homepage": "https://github.com/Back-Road-Creative/firstlight",
   "license": "MIT",
