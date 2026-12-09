@@ -10,28 +10,38 @@ Sleep a night                    7.5 h         7.7 h    -0.2 h
 Deep + REM                       3.7 h         3.2 h    +0.4 h
 Sleeping heart rate             57 bpm        58 bpm        +0
 Daytime resting HR              70 bpm        70 bpm        +0
+Night-time dip                     23%           23%        +0
 Wake-ups a night                   1.7           0.7      +1.0
 Steps a day                      9,989         9,891       +98
 Active calories a day         418 kcal      411 kcal        +7
-Distance                       32.6 mi       32.3 mi   +0.3 mi
-Workouts                    1 (45 min)             1        +0
+Distance a day                  4.7 mi        4.6 mi   +0.0 mi
+Workouts logged             1 (45 min)             1        +0
 Naps                                 1                        
 
 Sleep habits
   Usual bedtime             10:58 PM (varies 0.5 h)
   Usual wake time           7:11 AM (varies 0.5 h)
 
+Activity
+  Effort minutes            not shown: set your age in Config.gs (age) to see effort minutes
+  Steps                     7,620 to 11,184 a day
+  Strength training         not visible in watch data; WHO also advises it on 2 days a week
+
 Body
   Your normal (sleeping HR) 57 bpm (+1 in 30 days)
   Weight                    177.7 lb (+0.8 lb in 30+ days), 5 days ago
   Body fat                  21.4%
 
-What your tags show (90 days)
+What your data shows (90 days)
   Alcohol (1 night)         -1 bpm vs normal
+  Reading these             patterns in your own data, not proof of cause
+
+Did the verdicts match how you felt? (30 days)
+  Answers in 30 days        2: too few to judge. Tap Good, OK or Rough most mornings and this fills in.
 
 How you felt vs the verdict (30 days)        Good  OK  Rough
   GO                                            1   0      1
   EASY                                          0   0      0
   REST                                          0   0      0
 
-Weekly summary. Compares you with your own history. Not medical advice. firstlight 1.1.0
+Weekly summary. Compares you with your own history. Not medical advice. firstlight 1.2.0

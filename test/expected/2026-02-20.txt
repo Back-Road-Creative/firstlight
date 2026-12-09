@@ -29,11 +29,13 @@ Details
   Wake-ups            1 (longest 30 min)
   Nap yesterday       0.8 h (counted in the debt)
   Blood oxygen        95% (usual 96%)
+  Heart-rate coverage 100% of the night
+  Night-time dip      3% (usual 20 to 26%)
   Daytime resting HR  70 bpm (usual 70)
-  Steps yesterday     2,496 (usual 10,704)
+  Steps yesterday     2,496 (usual 10,704), from Samsung Health
   Active calories     115 kcal (usual 446)
   Distance yesterday  1.2 mi
   Bedtime spread      0.4 h over 7 nights
   Heart thresholds    raised from 64, high from 66
 
-Rule: heart rate at least 2x your usual spread above normal, with a second signal. Compares you with your own history. Not medical advice. firstlight 1.1.0
+Rule: heart rate at least 2x your usual spread above normal, with a second signal. Compares you with your own history. Not medical advice. firstlight 1.2.0

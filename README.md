@@ -25,11 +25,20 @@ and the rest is there when you want it.
 - **One-tap buttons:** how you feel (Good, OK, Rough) and what was behind the night
   (Sick, Alcohol, Late meal, Stress, Travel). Sick and Alcohol nights are left out of your
   normal and counted for the red flags.
-- **Details** for reference: wake-ups, blood oxygen, daytime resting heart rate, steps,
-  active calories, distance, naps and the rule that fired.
+- **Details** for reference: wake-ups, blood oxygen, heart-rate coverage, the night-time
+  dip, daytime resting heart rate, steps, effort minutes, naps and the rule that fired.
+- **Honest about its data:** it recognises a real export by its contents, not the file
+  date; says why there is no verdict (sync stopped, sleep not written yet, watch not worn);
+  warns when heart rate is behind or covers only part of the night; and says openly when
+  late data changed yesterday's verdict.
+- **Notes that explain:** possible reasons for a raised night, recovery after being sick,
+  and red flags for a slow rise in your normal or a small night-time dip.
 - **A weekly summary** on Mondays: the week's verdicts, this week against last, sleep
-  habits, weight, what your tags did to your heart rate, and how your mornings felt
-  against the verdicts.
+  timing, effort minutes against the WHO range, weight, what your tags and hard days did to
+  your heart rate, how your mornings felt against the verdicts (with a monthly accuracy
+  check), and whether firstlight and your exports are working.
+- **A doctor summary:** 90 days on one page, from a link in the weekly summary.
+- **Your own record:** a log of every morning in a sheet in your Drive.
 
 Resting never lowers a verdict. The previous day's activity is shown as a note only.
 

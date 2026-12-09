@@ -4,8 +4,10 @@
  *   setup()           run once by hand: creates the tags sheet and the timer, then emails a
  *                     setup check and your first briefing.
  *   checkForExport()  runs every 15 minutes: when a new export is in Drive, sends the email
- *                     (plus the weekly summary on the chosen day).
- *   doGet()           the page behind the email buttons (shows a Confirm button; logs nothing on its own).
+ *                     (plus the weekly summary on the chosen day). An export counts as new
+ *                     only when its contents are new, not when Drive marks a file modified.
+ *   doGet()           the page behind the email buttons (shows a Confirm button; logs nothing on its
+ *                     own), and the doctor summary (?report=90).
  *   logTag()          called by that page's Confirm button.
  *   sendNow()         sends today's briefing again, for testing.
  *
@@ -40,6 +42,7 @@ function setup() {
     DriveApp.getFileById(ss.getId()).moveTo(folder);
     props.setProperty('tagsSheetId', ss.getId());
   }
+  logSheet_();
 
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'checkForExport') ScriptApp.deleteTrigger(t);
@@ -87,43 +90,60 @@ function sendSetupCheck_(folder) {
 
 /* ---------------- the 15-minute check ---------------- */
 
+/**
+ * Every zip directly in the export folder is read once per Drive version, and its contents
+ * fingerprinted (row counts and the newest write time of the main tables). The export used is
+ * the one with the newest data. When that export's fingerprint is the one already briefed on,
+ * nothing is sent: an old file that Drive marked as modified is not a new export.
+ */
 function checkForExport(force) {
   force = force === true;
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return;            // a previous run is still going
   var props = PropertiesService.getScriptProperties();
   try {
-    var file = latestExport_();
-    if (!file) { maybeAlertNoExport_(props); return; }
-    var key = file.getId() + '@' + file.getLastUpdated().getTime();
-    if (!force && props.getProperty('lastExportKey') === key) { maybeAlertNoExport_(props); return; }
+    countCheck_(props);
+    var found = findExports_(props), best = found.best;
+    if (!best) { maybeAlertNoExport_(props); return; }
+    var key = best.key, fp = best.info.fp;
+    if (!props.getProperty('lastFingerprint') && props.getProperty('lastExportKey') === key) props.setProperty('lastFingerprint', fp);   // upgrading from 1.1: already briefed
+    if (!force && props.getProperty('lastFingerprint') === fp) { tidyExports_(found); maybeAlertNoExport_(props); return; }
 
-    var briefing, weekly = null;
+    var briefing, weekly = null, r, log = [];
     try {
-      var r = readerFor_(file), tags = readTags_();
+      r = found.readers[key] || readerFor_(best.file);
+      var tags = readTags_(); log = readLog_();
       briefing = buildBriefing(r.reader, tags, {
-        exportTimeMs: file.getLastUpdated().getTime(), webAppUrl: webAppUrl_(), version: version_(),
+        exportTimeMs: best.file.getLastUpdated().getTime(), webAppUrl: webAppUrl_(), version: version_(), log: log,
         extraNotes: r.sizeMB > cfg_().sizeWarningMB ? ['The export is ' + r.sizeMB.toFixed(0) + ' MB and growing; Google may refuse it near 50 MB. See Troubleshooting in the setup guide.'] : []
       });
-      var wd = cfg_().weeklySummaryDay;
-      if (wd && briefing.verdict && dowOfIso_(briefing.day) === wd && (force || props.getProperty('lastWeeklyDay') !== briefing.day))
-        weekly = buildWeekly(r.reader, tags, { version: version_() });
+      if (briefing.offsetSec != null) props.setProperty('lastOffsetSec', String(briefing.offsetSec));
+      var wd = cfg_().weeklySummaryDay, localToday = localToday_(props);
+      if (wd && dowOfIso_(localToday) === wd && (force || props.getProperty('lastWeeklyDay') !== localToday))
+        weekly = buildWeekly(r.reader, tags, { version: version_(), log: log, webAppUrl: webAppUrl_(), health: health_(props, found, r, log) });
     } catch (err) {
-      mail_('firstlight: briefing failed', 'The briefing could not be built from the export "' + file.getName() +
+      mail_('firstlight: briefing failed', 'The briefing could not be built from the export "' + best.file.getName() +
         '".\n\nError: ' + (err && err.stack || err) + '\n\nNo verdict was guessed.');
-      props.setProperty('lastExportKey', key);
+      props.setProperty('lastFingerprint', fp); props.setProperty('lastExportKey', key);
       return;
     }
-    mail_(briefing.subject, briefing.text, briefing.html);
+    var today = localToday_(props), send = true;
+    if (briefing.kind === 'no-verdict' && !force && props.getProperty('lastNoVerdictDay') === today) send = false;   // one such note a day
+    if (briefing.kind === 'briefing' && briefing.quiet && cfg_().calmMode && !force) send = false;
+    if (send) mail_(briefing.subject, briefing.text, briefing.html);
+    props.setProperty('lastFingerprint', fp);
     props.setProperty('lastExportKey', key);
-    props.setProperty('lastBriefingDay', briefing.day);
-    if (briefing.offsetSec != null) props.setProperty('lastOffsetSec', String(briefing.offsetSec));
-    if (weekly) { mail_(weekly.subject, weekly.text, weekly.html); props.setProperty('lastWeeklyDay', briefing.day); }
+    props.setProperty('lastExportDay', today);
+    if (briefing.kind === 'no-verdict') props.setProperty('lastNoVerdictDay', today);
+    if (briefing.verdict) props.setProperty('lastBriefingDay', briefing.day);
+    appendLog_(briefing, best, r, send);
+    if (weekly) { mail_(weekly.subject, weekly.text, weekly.html); props.setProperty('lastWeeklyDay', today); }
+    tidyExports_(found);
   } catch (err) {
     // Anything unexpected (Drive, quota, a missing Config.gs): say so once a day rather than fail silently.
-    var today = new Date().toISOString().slice(0, 10);
-    if (props.getProperty('lastErrorDay') !== today) {
-      props.setProperty('lastErrorDay', today);
+    var day = new Date().toISOString().slice(0, 10);
+    if (props.getProperty('lastErrorDay') !== day) {
+      props.setProperty('lastErrorDay', day);
       try { mail_('firstlight: something went wrong', 'firstlight could not check for a new export.\n\nError: ' + (err && err.stack || err) +
         '\n\nIt will keep trying every ' + (typeof HB_CONFIG !== 'undefined' ? HB_CONFIG.checkEveryMinutes : 15) + ' minutes; this email is sent at most once a day.'); } catch (e2) {}
     }
@@ -131,6 +151,36 @@ function checkForExport(force) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/** Reads each new Drive version of each zip once; returns all of them and the one with the newest data. */
+function findExports_(props) {
+  var seen = {};
+  try { seen = JSON.parse(props.getProperty('exportsSeen') || '{}'); } catch (e) { seen = {}; }
+  var files = exportFiles_(), list = [], readers = {};
+  files.forEach(function (f) {
+    var key = f.getId() + '@' + f.getLastUpdated().getTime();
+    if (!seen[key]) {
+      try {
+        var r = readerFor_(f), fr = exportFreshness(r.reader);
+        seen[key] = { fp: fr.fingerprint, newest: fr.newestMs, mb: Math.round(r.sizeMB * 10) / 10, t: f.getLastUpdated().getTime() };
+        readers[key] = r;
+      } catch (err) { seen[key] = { bad: String(err && err.message || err), t: f.getLastUpdated().getTime() }; }
+    }
+    if (!seen[key].bad) list.push({ file: f, key: key, info: seen[key] });
+  });
+  var keys = Object.keys(seen).sort(function (a, b) { return seen[b].t - seen[a].t; });
+  keys.slice(30).forEach(function (k) { delete seen[k]; });
+  props.setProperty('exportsSeen', JSON.stringify(seen));
+  list.sort(function (a, b) { return (b.info.newest || 0) - (a.info.newest || 0) || b.info.t - a.info.t; });
+  var bestReader = list.length ? readers[list[0].key] : null;
+  return { best: list[0] || null, list: list, readers: list.length && bestReader ? (function () { var o = {}; o[list[0].key] = bestReader; return o; })() : {}, files: files };
+}
+
+function exportFiles_() {
+  var it = getFolder_().getFiles(), out = [];
+  while (it.hasNext()) { var f = it.next(); if (/\.zip$/i.test(f.getName())) out.push(f); }
+  return out;
 }
 
 function readerFor_(file) {
@@ -146,27 +196,110 @@ function readerFor_(file) {
 }
 
 function latestExport_() {
-  var folder = getFolder_();
-  var files = folder.getFiles(), best = null;
-  while (files.hasNext()) {
-    var f = files.next();
-    if (!/\.zip$/i.test(f.getName())) continue;
-    if (!best || f.getLastUpdated().getTime() > best.getLastUpdated().getTime()) best = f;
-  }
+  var props = PropertiesService.getScriptProperties();
+  try { var f = findExports_(props); if (f.best) return f.best.file; } catch (e) {}
+  var files = exportFiles_(), best = null;
+  files.forEach(function (x) { if (!best || x.getLastUpdated().getTime() > best.getLastUpdated().getTime()) best = x; });
   return best;
+}
+
+/** With keepExportFiles set, moves older confirmed exports to Drive's trash. Never the newest data, never deletes. */
+function tidyExports_(found) {
+  var keep = cfg_().keepExportFiles;
+  if (!keep || keep < 1 || found.list.length <= keep) return;
+  // The file Drive changed last may be the one Health Connect is writing to: keep it too.
+  var lastTouched = found.list.reduce(function (m, x) { return !m || x.info.t > m.info.t ? x : m; }, null);
+  found.list.slice(Math.max(keep, 1)).forEach(function (x) {
+    if (x === lastTouched) return;
+    try { x.file.setTrashed(true); } catch (e) {}
+  });
+}
+
+/** The local date, from the time zone of the latest night briefed on. */
+function localToday_(props) {
+  var off = Number(props.getProperty('lastOffsetSec') || 0);
+  return new Date(Date.now() + off * 1000).toISOString().slice(0, 10);
+}
+
+/** Counts the days firstlight ran, for the weekly summary's heartbeat line. */
+function countCheck_(props) {
+  var days = {};
+  try { days = JSON.parse(props.getProperty('checkDays') || '{}'); } catch (e) { days = {}; }
+  var today = localToday_(props);
+  days[today] = (days[today] || 0) + 1;
+  Object.keys(days).sort().slice(0, -14).forEach(function (k) { delete days[k]; });
+  props.setProperty('checkDays', JSON.stringify(days));
+}
+
+function health_(props, found, r, log) {
+  var days = {};
+  try { days = JSON.parse(props.getProperty('checkDays') || '{}'); } catch (e) {}
+  var today = localToday_(props), n = 0;
+  for (var k = 0; k < 7; k++) if (days[shiftDate_(today, -k)]) n++;
+  var sizes = log.filter(function (x) { return x.exportMB && x.exportMs; }), growth = null;
+  if (sizes.length >= 2) {
+    var a = sizes[0], b = sizes[sizes.length - 1], dd = (b.exportMs - a.exportMs) / 86400000;
+    if (dd >= 3) growth = (b.exportMB - a.exportMB) / dd;
+  }
+  var mb = 0; found.list.forEach(function (x) { mb += x.file.getSize ? x.file.getSize() / 1048576 : 0; });
+  return { checkDays: n, sizeMB: r.sizeMB, growthMBPerDay: growth, files: found.list.length, filesMB: mb || null };
+}
+
+/* ---------------- the Nights log ---------------- */
+
+var LOG_HEAD = ['Logged at (UTC)', 'Kind', 'Night of', 'Verdict', 'Rule', 'Sleeping HR', 'Normal', 'Asleep (h)', 'Debt (h)',
+  'HR coverage (%)', 'Emailed', 'Export file', 'Export time (UTC)', 'Newest data (UTC)', 'Data age (h)', 'Export (MB)', 'Version'];
+
+function logSheet_() {
+  var ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('tagsSheetId'));
+  var sh = ss.getSheetByName('Nights');
+  if (!sh) {
+    sh = ss.insertSheet('Nights');
+    sh.getRange(1, 1, 1000, LOG_HEAD.length).setNumberFormat('@');   // plain text: dates stay as written
+    sh.getRange(1, 1, 1, LOG_HEAD.length).setValues([LOG_HEAD]);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+/** One row per email (or skipped email): what was decided and how fresh the export was. The verdict never reads this back. */
+function appendLog_(b, best, r, sent) {
+  try {
+    var exportMs = best.file.getLastUpdated().getTime(), iso = function (ms) { return ms == null ? '' : new Date(ms).toISOString().replace('.000Z', 'Z'); };
+    var round = function (x, n) { return x == null ? '' : Math.round(x * n) / n; };
+    logSheet_().appendRow([new Date().toISOString(), b.kind === 'no-verdict' ? 'no-verdict (' + b.noVerdict + ')' : b.kind, b.verdict ? b.day : '', b.verdict || '', b.rule || '',
+      round(b.hr, 10), round(b.normal, 10), round(b.asleep, 100), round(b.debt, 100), b.coverage == null ? '' : Math.round(100 * b.coverage),
+      sent ? 'yes' : 'no', best.file.getName(), iso(exportMs), iso(b.newestMs), b.newestMs == null ? '' : round(Math.max(0, exportMs - b.newestMs) / 3600000, 10),
+      round(r.sizeMB, 10), version_()]);
+  } catch (e) { /* the log must never stop the email */ }
+}
+
+/** The last 120 log rows, oldest first, as plain objects for the engine. */
+function readLog_() {
+  try {
+    var sh = logSheet_(), n = sh.getLastRow();
+    if (n < 2) return [];
+    var from = Math.max(2, n - 119);
+    return sh.getRange(from, 1, n - from + 1, LOG_HEAD.length).getValues().map(function (x) {
+      var exp = x[12] ? new Date(x[12]).getTime() : null;
+      return { kind: String(x[1]).split(' ')[0], night: x[2] instanceof Date ? x[2].toISOString().slice(0, 10) : String(x[2]), verdict: String(x[3]),
+        exportMs: isNaN(exp) ? null : exp, ageH: x[14] === '' ? null : Number(x[14]), exportMB: x[15] === '' ? null : Number(x[15]) };
+    });
+  } catch (e) { return []; }
 }
 
 /** Once a day, if no new export has produced a briefing by mid-afternoon local time. */
 function maybeAlertNoExport_(props) {
   var off = props.getProperty('lastOffsetSec');
   var lastDay = props.getProperty('lastBriefingDay');
-  if (off == null || !lastDay) return;          // nothing sent yet: no baseline to compare
+  var lastExport = props.getProperty('lastExportDay') || lastDay;   // a real export, even one without last night
+  if (off == null || !lastExport) return;       // nothing sent yet: no baseline to compare
   var local = new Date(Date.now() + Number(off) * 1000);
   var today = Utilities.formatDate(local, 'UTC', 'yyyy-MM-dd');
   if (local.getUTCHours() < cfg_().noExportAlertLocalHour) return;
-  if (lastDay >= today || props.getProperty('lastNoExportAlert') === today) return;
-  mail_('firstlight: no export today', 'No new Health Connect export has arrived in Drive today.\n\n' +
-    'Check on the phone: Health Connect > Export and import > Scheduled export.');
+  if (lastExport >= today || props.getProperty('lastNoExportAlert') === today) return;
+  mail_('firstlight: no export today', 'No new Health Connect export has arrived in Drive today. (A file that Drive marks as changed but that holds no new data does not count.)\n\n' +
+    'Check on the phone: Health Connect > Export and import > Scheduled export. If it looks stuck, restart the phone; that has fixed a stalled export before.');
   props.setProperty('lastNoExportAlert', today);
 }
 
@@ -187,6 +320,12 @@ function webAppUrl_() {
 function doGet(e) {
   try { var u = ScriptApp.getService().getUrl() || ''; if (/\/exec$/.test(u)) PropertiesService.getScriptProperties().setProperty('execUrl', u); } catch (err) {}
   var p = (e && e.parameter) || {};
+  if (p.report) {
+    var f = latestExport_();
+    if (!f) return page_('<p>No export found yet.</p>');
+    var rep = buildReport(readerFor_(f).reader, readTags_(), { version: version_() });
+    return HtmlService.createHtmlOutput(rep.html).setTitle('firstlight: ' + rep.subject).addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  }
   var tag = String(p.tag || ''), date = String(p.date || '');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || (tag && ALLOWED_TAGS.indexOf(tag) < 0)) return page_('<p>This link isn\'t valid.</p>');
   var script =

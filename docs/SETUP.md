@@ -87,6 +87,12 @@ or a second tags sheet.
    settings are there. The version is at the bottom of every email.
 2. Save, then **Deploy → Manage deployments → edit → Version: New version → Deploy**.
 
+**From 1.1.x:** after replacing `Code.gs`, add the new settings to `Config.gs` if you want
+them (copy the lines from the new `Config.gs`; anything missing uses its default):
+`calmMode`, `keepExportFiles`, and in the second block `age` and `maxHeartRate` (effort
+minutes stay off without one of them). Then run **setup** once: it adds the **Nights** tab
+to your tags sheet. Your first check after updating won't resend that morning's email.
+
 **From 1.0.x:** settings moved out of `Code.gs` into their own file. Note any settings you
 changed, replace `Code.gs`, add `Config.gs` as in step 2.5, put your changes back into it,
 then run **setup** once.
@@ -102,7 +108,10 @@ In the script's **Triggers** page (clock icon), delete the `checkForExport` trig
 | `Config.gs is missing` | Add the `Config` script file (step 2.5) |
 | "firstlight: something went wrong" email | The error is in the email. It is sent at most once a day while the problem lasts. Apps Script also lists failed runs under **Executions** |
 | Buttons open a page saying the script can't be found | Deploy the web app (step 3). If they still fail, copy the web app URL from **Deploy → Manage deployments** into `webAppUrl` in `Config.gs` |
-| "No verdict today" emails | Your sleep ended after the export ran; move the export later on the phone |
-| "No export today" email | Check the phone's Scheduled export is still on |
-| "Heart-rate data looks stale" | Check your watch is syncing to its app |
+| "No verdict yet": *newest data is over 12 hours old* | Nothing new reached Health Connect. Open your watch's app and check it can still write to Health Connect; if it looks stuck, restart the phone |
+| "No verdict yet": *sleep hasn't reached Health Connect yet* | Your watch app writes sleep after you wake, sometimes hours later. Wait for the next export, or tap **Export now** in Health Connect |
+| "No verdict yet": *watch probably not worn* | No heart rate between 1 and 5 AM |
+| "No export today" email | Check the phone's Scheduled export is still on. A stalled export has been fixed by restarting the phone |
+| Yellow "Heart rate is N hours behind" | Check your watch is syncing to its app |
+| Several `Health Connect (1).zip`, `(2)`... files | Health Connect sometimes writes a new file. firstlight uses the one with the newest data. Set `keepExportFiles` to tidy old ones |
 | Export over 40 MB warning | Health Connect keeps all history. Removing permissions for apps you don't use, or deleting their old data in Health Connect, keeps it smaller |
