@@ -15,12 +15,17 @@ function withSetting(obj, key, val, fn) { const old = obj[key]; obj[key] = val; 
 
 // Morning of Feb 20, 2026 (night 45, second raised night) - export at 09:00 UTC.
 const EXP = Date.UTC(2026, 1, 20, 9, 0);
-const END_COL = { sleep_session_record_table: 'end_time', sleep_stages_table: 'stage_end_time', heart_rate_record_series_table: 'epoch_millis',
-  oxygen_saturation_record_table: 'time', weight_record_table: 'time', body_fat_record_table: 'time', exercise_session_record_table: 'end_time',
-  steps_record_table: 'end_time', distance_record_table: 'end_time', active_calories_burned_record_table: 'end_time' };
-const cutoff = ms => ({ select(t, cols) {
-  const tc = END_COL[t], rows = r.select(t, tc ? cols.concat([tc]) : cols);
-  return tc ? rows.filter(x => x[x.length - 1] <= ms).map(x => x.slice(0, cols.length)) : rows;
+// What an export taken at time ms would hold: records written by then (last_modified_time),
+// heart-rate readings and sleep stages up to then. cut can hold a different time per table.
+const TIME_COL = { sleep_stages_table: 'stage_end_time', heart_rate_record_series_table: 'epoch_millis' };
+const RECORD_TABLES = ['sleep_session_record_table', 'heart_rate_record_table', 'oxygen_saturation_record_table', 'weight_record_table', 'body_fat_record_table',
+  'exercise_session_record_table', 'steps_record_table', 'distance_record_table', 'active_calories_burned_record_table'];
+const cutoff = (ms, per = {}, drop) => ({ select(t, cols) {
+  const tc = TIME_COL[t] || (RECORD_TABLES.includes(t) ? 'last_modified_time' : null), until = per[t] != null ? per[t] : ms;
+  let rows = r.select(t, tc ? cols.concat([tc]) : cols);
+  if (tc) rows = rows.filter(x => x[x.length - 1] <= until).map(x => x.slice(0, cols.length));
+  if (drop && drop[t]) rows = rows.filter(x => !drop[t](x, cols));
+  return rows;
 } });
 const opts = (exp, extra) => Object.assign({ exportTimeMs: exp, webAppUrl: URL, version: pkg.version }, extra || {});
 const brief = (tags, exp = EXP, src, extra) => E.buildBriefing(src || cutoff(exp), tags || [], opts(exp, extra));
@@ -121,8 +126,128 @@ test('too many excluded nights raise a red flag', () => {
   const tags = []; for (let d = 1; d <= 12; d++) tags.push({ date: '2026-02-' + String(d).padStart(2, '0'), tag: 'Alcohol' });
   assert(/nights are excluded/.test(brief(tags).text));
 });
-test('no verdict when last night is missing from the export', () => {
-  const b = brief([], EXP + 30 * 3600e3, cutoff(EXP)); assert.strictEqual(b.verdict, null); assert(/^No verdict today · /.test(b.subject));
+/* ---------- 1.2: telling a real export from a stale one, and saying why there is no verdict ---------- */
+
+const H = 3600e3;
+test('freshness: newest write time and a fingerprint that changes with new data', () => {
+  const a = E.exportFreshness(cutoff(EXP)), b = E.exportFreshness(cutoff(EXP + H)), c = E.exportFreshness(cutoff(EXP));
+  assert(a.newestMs <= EXP && EXP - a.newestMs < 2 * H, 'newest ' + new Date(a.newestMs).toISOString());
+  assert.strictEqual(a.fingerprint, c.fingerprint); assert.notStrictEqual(a.fingerprint, b.fingerprint);
+});
+test('no verdict, data a day old: says sync or the export stopped, not "watch not worn"', () => {
+  const b = brief([], EXP + 30 * H, cutoff(EXP));
+  assert.strictEqual(b.verdict, null); assert.strictEqual(b.noVerdict, 'stale'); assert(/^No verdict yet · /.test(b.subject));
+  assert(/Nothing newer reached Health Connect/.test(b.text) && /restart the phone/.test(b.text), b.text);
+});
+test('no verdict, other data current but sleep not written yet: suggests Export now', () => {
+  const b = brief([], EXP, cutoff(EXP, { sleep_session_record_table: EXP - 24 * H, sleep_stages_table: EXP - 24 * H }));
+  assert.strictEqual(b.noVerdict, 'sleep-late'); assert(/hasn't reached Health Connect yet/.test(b.text) && /Export now/.test(b.text), b.text);
+});
+test('no verdict, no heart rate overnight: the watch was probably not worn', () => {
+  const n0 = Date.UTC(2026, 1, 20, 1), n1 = Date.UTC(2026, 1, 20, 5);
+  const b = brief([], EXP, cutoff(EXP, { sleep_session_record_table: EXP - 24 * H, sleep_stages_table: EXP - 24 * H },
+    { heart_rate_record_series_table: (x, cols) => x[cols.indexOf('epoch_millis')] >= n0 && x[cols.indexOf('epoch_millis')] <= n1 }));
+  assert.strictEqual(b.noVerdict, 'not-worn', b.text);
+});
+test('a night with heart rate over only part of it: an alert, and no REST', () => {
+  const N = nights[45], half = N.start + (N.end - N.start) * 0.55;
+  const b = brief([], EXP, cutoff(EXP, {}, { heart_rate_record_series_table: (x, cols) => { const t = x[cols.indexOf('epoch_millis')]; return t >= N.start && t < half; } }));
+  assert.strictEqual(b.verdict, 'EASY', b.subject); assert(/Heart rate covers \d+% of the night/.test(b.text)); assert(/REST was not called/.test(b.text));
+  assert(b.html.includes('#fff8c5'), 'yellow alert bar');
+});
+test('stale heart rate on a verdict day: a yellow alert at the top', () => {
+  const b = brief([], EXP, cutoff(EXP, { heart_rate_record_series_table: EXP - 20 * H }));
+  assert(/^!! Heart rate is \d+ hours behind/m.test(b.text), b.text.slice(0, 400));
+});
+test('the log: a night that had no briefing is named the next morning', () => {
+  const log = ['2026-02-16', '2026-02-17', '2026-02-18'].map(n => ({ kind: 'briefing', night: n, verdict: 'GO' }));
+  assert(/Yesterday \(Thu Feb 19\) had no briefing: it would have been EASY/.test(brief([], EXP, null, { log }).text));
+  assert(!/had no briefing/.test(brief([], EXP, null, { log: [] }).text), 'no log, no claim');
+});
+test('the log: a verdict that changed after late data is said openly', () => {
+  assert(/Yesterday revised: GO to EASY/.test(brief([], EXP, null, { log: [{ kind: 'briefing', night: '2026-02-19', verdict: 'GO' }] }).text));
+  assert(/Changed from GO earlier today/.test(brief([], EXP, null, { log: [{ kind: 'briefing', night: '2026-02-20', verdict: 'GO' }] }).text));
+});
+test('distance and calories hidden when the app that wrote them missed most steps', () => {
+  const src = { select: (t, cols) => cutoff(EXP).select(t, cols).map(x => (t === 'distance_record_table' && cols.includes('app_info_id') ? x.map((v, k) => cols[k] === 'app_info_id' ? 2 : v) : x)) };
+  const b = brief([], EXP, src); assert(/Distance, calories\s+not shown/.test(b.text), b.text); assert(!/Distance yesterday/.test(b.text));
+});
+
+/* ---------- 1.3: insight from data already in the export ---------- */
+
+test('night-time dip in details, and a flag for a run of small dips', () => {
+  assert(/Night-time dip\s+\d+% \(usual \d+ to \d+%\)/.test(brief().text));
+  withSetting(S, 'dipLowPct', 60, () => withSetting(S.flags, 'lowDip14', 10, () => assert(/fell less than 60% from day to night on \d+ of the last \d+ nights/.test(brief().text))));
+});
+test('a slow rise above the half-year low is flagged', () => {
+  withSetting(S.flags, 'anchorGapBpm', 0, () => assert(/above your lowest this half-year \(\d+, \w+ \d+\) for 3 weeks/.test(brief().text), brief().text));
+  assert(!/lowest this half-year/.test(brief().text));
+});
+test('recovery after being sick: day count while raised, then back to normal', () => {
+  assert(/Day 1 after being sick: heart rate \+\d+ vs normal/.test(brief([{ date: '2026-02-19', tag: 'Sick' }]).text));
+  const sick = [{ date: '2026-02-19', tag: 'Sick' }, { date: '2026-02-20', tag: 'Sick' }];
+  assert(/Back to your normal heart rate, 2 day\(s\) after being sick/.test(brief(sick, Date.UTC(2026, 1, 22, 9)).text));
+  assert(!/after being sick/.test(brief(sick, Date.UTC(2026, 1, 23, 9)).text));
+});
+test('a long time awake in bed gets the get-up-after-20-minutes note', () => {
+  assert(/h awake in bed last night\. If you are awake for more than about 20 minutes/.test(brief([], Date.UTC(2026, 1, 27, 9)).text));
+});
+test('possible reasons are offered on a raised night', () => {
+  withSetting(S, 'bigDayFactor', 0.1, () => assert(/Possible reasons in your data: a big day yesterday/.test(brief().text), brief().text));
+  assert(!/Possible reasons/.test(brief([{ date: '2026-02-20', tag: 'Stress' }]).text), 'not when already tagged');
+});
+test('details name the steps source', () => { assert(/Steps yesterday\s+[\d,]+ \(usual [\d,]+\), from Samsung Health/.test(brief().text)); });
+
+/* ---------- 1.4: effort from heart rate ---------- */
+
+test('effort minutes need an age (or a measured maximum)', () => {
+  assert(!/Effort yesterday/.test(brief().text));
+  assert(/Effort minutes\s+not shown: set your age/.test(E.buildWeekly(r, [], {}).text));
+});
+test('effort minutes from heart rate: workouts count, quiet days do not', () => {
+  withSetting(S, 'age', 45, () => {
+    E._setSettings(); const M = E.effortModel(E.loadData(r), E.buildNights(E.loadData(r)));
+    assert(M.on && M.maxFrom === 'the age formula', JSON.stringify(M).slice(0, 200));
+    const wd = nights[52].day, quiet = nights[50].day;
+    assert(M.byDay[wd].total >= 40 && M.byDay[wd].total <= 100, 'workout day ' + JSON.stringify(M.byDay[wd]));
+    assert(M.byDay[quiet].total < 5, 'quiet day ' + JSON.stringify(M.byDay[quiet]));
+    const w = E.buildWeekly(r, [], {}).text;
+    assert(/Effort minutes\s+\d+ \(\d+ moderate, \d+ vigorous x2\)/.test(w) && /WHO range\s+150 to 300 a week: below it/.test(w) && /Strength training/.test(w), w);
+  });
+  withSetting(S, 'maxHeartRate', 150, () => { E._setSettings(); assert.strictEqual(E.effortModel(E.loadData(r), nights).maxFrom, 'your setting'); });
+  E._setSettings();
+});
+test('a raised night after a hard day names it as a possible reason', () => {
+  withSetting(S, 'age', 45, () => {
+    const wd = Date.UTC(2026, 1, 21, 9), N = nights[46];   // the morning after the Feb 20 workout, with that night raised
+    const raised = { select: (t, cols) => cutoff(wd).select(t, cols).map(x => { const t0 = t === 'heart_rate_record_series_table' && x[cols.indexOf('epoch_millis')];
+      return t0 && t0 >= N.start && t0 <= N.end ? x.map((v, k) => cols[k] === 'beats_per_minute' ? v + 15 : v) : x; }) };
+    assert(/Possible reasons in your data: .*high-effort day yesterday|highest-effort day in 3 weeks/.test(brief([], wd, raised).text), brief([], wd, raised).text);
+  });
+});
+
+/* ---------- 1.5: over time ---------- */
+
+test('doctor summary: 90 days on one page, no outside links', () => {
+  const rep = E.buildReport(r, [{ date: '2026-02-19', tag: 'Sick' }], { version: pkg.version });
+  assert(/^Health summary \w+ \d+ to Mar 6$/.test(rep.subject));
+  assert(rep.view.periods.length === 7 && rep.view.tags.some(x => /^Sick \(1\)/.test(x[0])));
+  assert(/Data quality/.test(rep.text) && /Nights recorded\s+60 of 90/.test(rep.text));
+  assert(!/<img|<link|https?:\/\//.test(rep.html));
+});
+test('monthly accuracy check in the first weekly summary of a month', () => {
+  const few = E.buildWeekly(r, [{ date: '2026-03-02', tag: 'Good' }], {}).text;   // Mar 6: first week of March
+  assert(/Did the verdicts match how you felt\? \(30 days\)/.test(few) && /too few to judge/.test(few));
+  const good = []; for (let d = 10; d <= 28; d++) good.push({ date: '2026-02-' + d, tag: 'Good' });
+  const w = E.buildWeekly(r, good, {}).text;
+  assert(/GO mornings\s+felt Good or OK on \d+ of \d+/.test(w) && /Suggestion/.test(w), w);
+});
+test('weekly: export timing and firstlight health when given', () => {
+  const log = [{ kind: 'briefing', exportMs: Date.UTC(2026, 2, 5, 10, 20), ageH: 0.3 }, { kind: 'no-verdict', exportMs: Date.UTC(2026, 2, 6, 10, 38), ageH: 0.1 }];
+  const w = E.buildWeekly(r, [], { log, health: { checkDays: 7, sizeMB: 25.4, growthMBPerDay: 0.1, files: 2, filesMB: 16 }, webAppUrl: URL }).text;
+  assert(/Exports\s+2 on 2 of 7 days, arriving 10:20 AM to 10:38 AM/.test(w), w);
+  assert(/Last night included\s+on 1 of those 2 days/.test(w) && /firstlight checks\s+ran on 7 of the last 7 days/.test(w));
+  assert(/Export size\s+25\.4 MB unzipped; about 8 months/.test(w) && /Doctor summary \(90 days\): .*\?report=90/.test(w));
 });
 test('email carries all eight buttons', () => {
   const h = brief().html; for (const t of ['Good', 'OK', 'Rough', 'Sick', 'Alcohol', 'Late%20meal', 'Stress', 'Travel']) assert(h.includes('?tag=' + t + '&amp;date=2026-02-20'), t);
@@ -165,22 +290,46 @@ test('setup check lists what the export holds', () => {
 
 /* ---------- the Apps Script side, with fake Google services, on the built files ---------- */
 
+// An export as it would have been written at time ms (a copy of the fixture with later rows removed).
+function exportAt(ms) {
+  const out = path.join(require('os').tmpdir(), 'firstlight-export-' + ms + '.db');
+  if (!fs.existsSync(out)) execFileSync('python3', ['-I', '-c', `
+import sqlite3, shutil, sys
+shutil.copy(sys.argv[1], sys.argv[2]); c = sqlite3.connect(sys.argv[2]); ms = int(sys.argv[3])
+for t in ${JSON.stringify(RECORD_TABLES)}: c.execute('delete from ' + t + ' where last_modified_time > ?', (ms,))
+c.execute('delete from heart_rate_record_series_table where epoch_millis > ?', (ms,))
+c.execute('delete from sleep_stages_table where stage_end_time > ?', (ms,))
+c.commit(); c.execute('vacuum'); c.close()`, DB, out, String(ms)]);
+  return fs.readFileSync(out).toString('latin1');
+}
+
 function appsScript(o) {
   o = o || {};
   execFileSync('node', [path.join(root, 'tools', 'build.js')]);
   const dbStr = buf.toString('latin1');
-  const env = { sent: [], props: {}, triggers: [], sheets: 0, lastUpdated: Date.UTC(2026, 2, 6, 9, 0), url: o.url === undefined ? URL : o.url, failFiles: false,
-    rows: [['Logged at (UTC)', 'Night of (morning date)', 'Tag']] };
-  const zipFile = { getId: () => 'zip1', getName: () => 'Health Connect.zip', getLastUpdated: () => new Date(env.lastUpdated), getBlob: () => ({ setContentType() {} }) };
+  const env = { sent: [], props: {}, triggers: [], sheets: 0, url: o.url === undefined ? URL : o.url, failFiles: false,
+    rows: [['Logged at (UTC)', 'Night of (morning date)', 'Tag']], nights: null, files: [] };
+  env.addFile = (name, lastUpdated, db) => {
+    const f = { id: 'zip' + (env.files.length + 1), name, lastUpdated, db, trashed: false };
+    f.api = { getId: () => f.id, getName: () => f.name, getLastUpdated: () => new Date(f.lastUpdated), getSize: () => f.db.length,
+      getBlob: () => ({ setContentType() {}, file: f }), setTrashed: x => { f.trashed = x; } };
+    env.files.push(f); return f;
+  };
+  const main = env.addFile('Health Connect.zip', Date.UTC(2026, 2, 6, 9, 0), o.db || dbStr);
+  Object.defineProperty(env, 'lastUpdated', { get: () => main.lastUpdated, set: v => { main.lastUpdated = v; } });
   const folder = { getId: () => 'folder1', getName: () => 'HealthConnect', getFiles: () => {
     if (env.failFiles) throw new Error('Drive is unavailable');
-    let d = false; return { hasNext: () => !d, next: () => { d = true; return zipFile; } }; } };
-  const sheet = { getLastRow: () => env.rows.length, appendRow: x => env.rows.push(x), setName() {}, setFrozenRows() {},
-    getRange: (a, b, n, m) => ({ getValues: () => env.rows.slice(a - 1, a - 1 + n).map(x => x.slice(b - 1, b - 1 + m)), setNumberFormat() {}, setValues() {} }),
-    getParent: () => ({ getSpreadsheetTimeZone: () => 'UTC' }) };
+    const live = env.files.filter(f => !f.trashed); let k = 0; return { hasNext: () => k < live.length, next: () => live[k++].api }; } };
+  const makeSheet = rows => ({ getLastRow: () => rows.length, appendRow: x => rows.push(x), setName() {}, setFrozenRows() {},
+    getRange: (a, b, n, m) => ({ getValues: () => rows.slice(a - 1, a - 1 + n).map(x => x.slice(b - 1, b - 1 + m)), setNumberFormat() {},
+      setValues: v => { if (a === 1 && rows.length === 0) rows.push(v[0]); } }),
+    getParent: () => ({ getSpreadsheetTimeZone: () => 'UTC' }) });
+  const sheet = makeSheet(env.rows);
+  const book = { getSheetByName: n => (n === 'Nights' ? (env.nights ? makeSheet(env.nights) : null) : sheet),
+    insertSheet: () => { env.nights = []; return makeSheet(env.nights); } };
   // Pin the clock to the export's morning: maybeAlertNoExport_ reads Date.now(), so with the real
   // clock this suite failed every afternoon (UTC) with a 'no export today' email.
-  env.now = o.now === undefined ? env.lastUpdated + 30 * 60 * 1000 : o.now;
+  env.now = o.now === undefined ? main.lastUpdated + 30 * 60 * 1000 : o.now;
   class FixedDate extends Date {
     constructor(...a) { if (a.length) super(...a); else super(env.now); }
     static now() { return env.now; }
@@ -189,8 +338,8 @@ function appsScript(o) {
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in env.props ? env.props[k] : null), setProperty: (k, v) => { env.props[k] = String(v); } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     DriveApp: { getFoldersByName: () => { let d = false; return { hasNext: () => !d, next: () => { d = true; return folder; } }; }, getFolderById: () => folder, getFileById: () => ({ moveTo() {}, isTrashed: () => false }) },
-    Utilities: { unzip: () => [{ getName: () => 'health_connect_export.db', getDataAsString: cs => { assert.strictEqual(cs, 'ISO-8859-1'); return dbStr; } }], formatDate: d => d.toISOString().slice(0, 10) },
-    SpreadsheetApp: { create: () => { env.sheets++; return { getId: () => 'sheet1', getSheets: () => [sheet] }; }, openById: () => ({ getSheetByName: () => sheet }) },
+    Utilities: { unzip: blob => [{ getName: () => 'health_connect_export.db', getDataAsString: cs => { assert.strictEqual(cs, 'ISO-8859-1'); return blob.file.db; } }], formatDate: d => d.toISOString().slice(0, 10) },
+    SpreadsheetApp: { create: () => { env.sheets++; return { getId: () => 'sheet1', getSheets: () => [sheet] }; }, openById: () => book },
     ScriptApp: { getProjectTriggers: () => env.triggers.slice(), deleteTrigger: t => { env.triggers.splice(env.triggers.indexOf(t), 1); }, getService: () => ({ getUrl: () => env.url }),
       newTrigger: h => ({ timeBased: () => ({ everyMinutes: m => ({ create: () => env.triggers.push({ m, getHandlerFunction: () => h }) }) }) }) },
     MailApp: { sendEmail: (to, s, t, x) => env.sent.push({ to, s, t, o: x }) },
@@ -241,10 +390,12 @@ test('Apps Script: send once per export, buttons, tags, red flag, recipient', ()
   assert(/What was behind the night of 2026-03-02/.test(c.doGet({ parameter: { date: '2026-03-02' } }).html));
   assert(/isn't valid/.test(c.doGet({ parameter: { tag: '<b>', date: 'x' } }).html));
   assert.throws(() => c.logTag('Bogus', '2026-02-20'));
-  ['2026-03-02', '2026-03-04', '2026-03-06'].forEach(d => c.logTag('Alcohol', d));
   env.lastUpdated += 1000; c.checkForExport();
+  assert.strictEqual(env.sent.length, n, 'Drive touched the file but nothing new inside: no email');
+  ['2026-03-02', '2026-03-04', '2026-03-06'].forEach(d => c.logTag('Alcohol', d));
+  c.sendNow();
   assert.strictEqual(env.sent.length, n + 1); assert(/! 3 alcohol nights/.test(env.sent[n].t));
-  vm.runInContext("HB_CONFIG.recipient = 'other@example.com';", c); env.lastUpdated += 1000; c.checkForExport();
+  vm.runInContext("HB_CONFIG.recipient = 'other@example.com';", c); c.sendNow();
   assert.strictEqual(env.sent[n + 1].to, 'other@example.com');
 });
 test('Apps Script: buttons use the deployed /exec address once known, not the editor /dev one', () => {
@@ -260,7 +411,8 @@ test('Apps Script: weekly summary on the chosen day, once', () => {
   vm.runInContext("HB_CONFIG.weeklySummaryDay = 'Fri';", c);
   c.setup();
   assert.deepStrictEqual(env.sent.map(m => m.s.split(' · ')[0]), ['firstlight: Setup check', env.sent[1].s.split(' · ')[0], 'Week to Mar 6']);
-  env.lastUpdated += 1000; c.checkForExport();
+  assert(/firstlight checks\s+ran on 1 of the last 7 days/.test(env.sent[2].t) && /Export files\s+1 /.test(env.sent[2].t), env.sent[2].t);
+  env.addFile('Health Connect (1).zip', env.lastUpdated + 3600e3, exportAt(Date.UTC(2026, 2, 6, 10, 0))); c.checkForExport();
   assert.strictEqual(env.sent.filter(m => /^Week to/.test(m.s)).length, 1);
 });
 test('Apps Script: an unexpected failure is emailed, at most once a day', () => {
@@ -268,6 +420,60 @@ test('Apps Script: an unexpected failure is emailed, at most once a day', () => 
   c.setup(); const n = env.sent.length;
   env.failFiles = true; c.checkForExport(); c.checkForExport();
   assert.strictEqual(env.sent.length, n + 1); env.sent.splice(0, n); assert.strictEqual(env.sent[0].s, 'firstlight: something went wrong'); assert(/Drive is unavailable/.test(env.sent[0].t));
+});
+
+
+/* ---------- 1.2 on the Apps Script side: the Dec 9 morning, replayed on synthetic data ---------- */
+
+test('Apps Script: an old file that Drive marks modified is not a new export; the real one is', () => {
+  const day1 = Date.UTC(2026, 2, 5, 9, 0), day2 = Date.UTC(2026, 2, 6, 9, 0);
+  const env = appsScript({ db: exportAt(day1), now: day1 + 30 * 60e3 }), c = env.ctx;
+  env.lastUpdated = day1; c.setup();
+  assert(/· Thu Mar 5$/.test(env.sent[1].s), env.sent[1].s); const n = env.sent.length;
+  env.now = day2 + 26 * 60e3; env.lastUpdated = day2 + 20 * 60e3;   // 10:20: Drive touches yesterday's file
+  c.checkForExport(); assert.strictEqual(env.sent.length, n, 'no email for the touched file: ' + (env.sent[n] || {}).s);
+  env.now = Date.UTC(2026, 2, 6, 15, 30); c.checkForExport();         // 3:30 PM: still no real export, so the reminder fires
+  assert.strictEqual(env.sent[n].s, 'firstlight: no export today');
+  env.addFile('Health Connect (1).zip', Date.UTC(2026, 2, 6, 15, 36), exportAt(day2)); env.now = Date.UTC(2026, 2, 6, 15, 40);
+  c.checkForExport(); assert(/^(GO|EASY|REST) · Sleep .* · Fri Mar 6$/.test(env.sent[n + 1].s), env.sent[n + 1].s);
+  const log = env.nights.slice(1).map(x => x[1] + ' ' + x[2] + ' ' + x[11]);
+  assert.deepStrictEqual(log, ['briefing 2026-03-05 Health Connect.zip', 'briefing 2026-03-06 Health Connect (1).zip']);
+});
+test('Apps Script: upgrading from 1.1 does not resend the morning email', () => {
+  const env = appsScript(), c = env.ctx;
+  c.setup(); const n = env.sent.length;
+  delete env.props.lastFingerprint; delete env.props.exportsSeen;   // as a 1.1 install would have it
+  c.checkForExport(); assert.strictEqual(env.sent.length, n);
+});
+test('Apps Script: one no-verdict note a day, then the briefing when the night arrives', () => {
+  const day = Date.UTC(2026, 2, 6, 6, 0);   // before last night was written
+  const env = appsScript({ db: exportAt(Date.UTC(2026, 2, 5, 9)), now: day }), c = env.ctx;
+  env.lastUpdated = Date.UTC(2026, 2, 5, 9); c.setup(); const n = env.sent.length;
+  env.addFile('a.zip', day - 60e3, exportAt(day - 2 * 3600e3)); c.checkForExport();
+  assert(/^No verdict yet/.test(env.sent[n].s), env.sent[n].s);
+  env.addFile('b.zip', day + 60e3, exportAt(day)); env.now = day + 5 * 60e3; c.checkForExport();
+  assert.strictEqual(env.sent.length, n + 1, 'second note the same day is not sent');
+  env.addFile('c.zip', day + 4 * 3600e3, exportAt(day + 4 * 3600e3)); env.now = day + 4.1 * 3600e3; c.checkForExport();
+  assert(/^(GO|EASY|REST) · /.test(env.sent[n + 1].s), env.sent[n + 1].s);
+});
+test('Apps Script: calm mode skips a quiet GO morning but logs it', () => {
+  const env = appsScript({ db: exportAt(Date.UTC(2026, 2, 6, 9, 0)) }), c = env.ctx;
+  vm.runInContext('HB_CONFIG.calmMode = true;', c); c.setup(); const n = env.sent.length;   // setup always sends
+  env.addFile('Health Connect (1).zip', env.lastUpdated + 3600e3, exportAt(Date.UTC(2026, 2, 6, 10, 0))); env.now += 3600e3; c.checkForExport();
+  const row = env.nights[env.nights.length - 1];
+  assert.strictEqual(row[3], 'GO', 'fixture morning is GO'); assert.strictEqual(row[10], 'no'); assert.strictEqual(env.sent.length, n);
+});
+test('Apps Script: keepExportFiles trashes older confirmed exports, never the newest or last-touched', () => {
+  const env = appsScript(), c = env.ctx;
+  const old = env.addFile('old.zip', Date.UTC(2026, 2, 4, 9), exportAt(Date.UTC(2026, 2, 4, 9)));
+  const mid = env.addFile('mid.zip', Date.UTC(2026, 2, 5, 9), exportAt(Date.UTC(2026, 2, 5, 9)));
+  vm.runInContext('HB_CONFIG.keepExportFiles = 1;', c); c.setup();
+  assert(old.trashed && mid.trashed && !env.files[0].trashed);
+});
+test('Apps Script: the doctor summary page opens from the web app', () => {
+  const env = appsScript(), c = env.ctx; c.setup();
+  const page = c.doGet({ parameter: { report: '90' } });
+  assert(/HEALTH SUMMARY/.test(page.html) && /Data quality/.test(page.html));
 });
 
 console.log('\n' + passed + ' tests passed');

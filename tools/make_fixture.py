@@ -13,7 +13,9 @@ contents are identical on every run (the bytes can differ between SQLite version
     night 40       time zone moves from UTC-5 to UTC+0 (travel)
     night 52       a broken night: 80 minutes awake after midnight
     every night    one blood-oxygen reading; steps from a phone and a watch;
-                   distance and active calories from the watch
+                   distance and active calories from the watch; the time each record
+                   was written to Health Connect (last_modified_time)
+    workouts       every 7th day, 45 minutes at a heart rate 55 bpm above the day's
     some days      an afternoon nap (every 6th day), a weigh-in with body fat (every 9th)
 
 The extras use their own random generator (rnd2), so adding them left the original
@@ -114,6 +116,20 @@ for n in range(NIGHTS):
         s = wake + timedelta(hours=9)
         db.execute('insert into exercise_session_record_table (uuid, app_info_id, start_time, start_zone_offset, end_time, end_zone_offset, local_date, exercise_type) values (?,?,?,?,?,?,?,?)',
                    (rid(), 1, ms(s), off, ms(s + timedelta(minutes=45)), off, local_date, 79))
+
+# When each record was written to Health Connect: sleep and blood oxygen soon after waking,
+# heart rate in hourly batches, steps and calories every few minutes. No random numbers, so
+# everything above is unchanged.
+for t, col, lag in (('sleep_session_record_table', 'end_time', 5), ('heart_rate_record_table', 'end_time', 60),
+                    ('steps_record_table', 'end_time', 10), ('distance_record_table', 'end_time', 10),
+                    ('active_calories_burned_record_table', 'end_time', 10), ('exercise_session_record_table', 'end_time', 10),
+                    ('weight_record_table', 'time', 1), ('body_fat_record_table', 'time', 1)):
+    db.execute(f'update {t} set last_modified_time = {col} + {lag * 60000}')
+db.execute('''update oxygen_saturation_record_table set last_modified_time =
+              (select s.end_time + 300000 from sleep_session_record_table s where s.start_time <= time and s.end_time >= time)''')
+# workouts raise the heart rate (moderate to vigorous effort)
+db.execute('''update heart_rate_record_series_table set beats_per_minute = beats_per_minute + 55
+              where exists (select 1 from exercise_session_record_table e where epoch_millis between e.start_time and e.end_time)''')
 
 db.commit(); db.execute('vacuum'); db.close()
 print('wrote', OUT)
