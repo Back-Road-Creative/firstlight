@@ -55,13 +55,18 @@ so a long night pays it back. Yesterday's activity never changes the verdict: re
   fingerprint is the one already briefed on, nothing is sent, even if Drive marked the
   file modified. With several zips, the one with the newest data is used.
 - Only a real export counts toward the 3 PM "no export today" reminder.
+- **A late export:** about two hours after the time your exports usually arrive (learned
+  from the log; noon until there is enough history), one short email says firstlight is
+  running and waiting. At 3 PM, if there is still nothing, one reminder lists what to check
+  on the phone. Both add a row to the log, so the sheet shows firstlight ran.
 - **No verdict yet:** when last night's sleep is missing (the latest night ended more
   than 20 hours before the export), the email says which of three things happened:
   - *the export's newest data is over 12 hours old*: nothing new reached Health Connect.
     Either the export didn't really run or the watch app stopped writing to Health Connect;
   - *the watch recorded almost no heart rate between 1 and 5 AM*: probably not worn;
   - *otherwise*: other data is current, so sleep simply hasn't been written yet. A later
-    export (or **Export now** on the phone) brings the briefing.
+    export brings the briefing. If that export was made before you usually wake, the
+    note says so: exports running at night miss the night just ended.
 
   One such note a day at most. When the night arrives in a later export, the briefing
   follows as usual.
@@ -69,7 +74,9 @@ so a long night pays it back. Yesterday's activity never changes the verdict: re
   tags sheet: verdict, rule, the numbers, the export file and time, how old its newest
   data was. The next morning uses it for two lines only: *"Yesterday had no briefing: it
   would have been EASY"*, and *"Yesterday revised: GO to EASY after data that arrived
-  late"*. The verdict itself never reads the log.
+  late"*. It also gives the usual export time for the waiting note and, in the weekly
+  summary, the export count and timing; a forced rerun of the same export is counted once.
+  The verdict itself never reads the log.
 
 ## 5. The morning email, top to bottom
 1. **The band:** the verdict in its colour (GO green, EASY amber, REST red), a few words
@@ -178,10 +185,10 @@ buttons, it opens only for you.
 - Health Connect exports from most apps carry no heart rate variability, skin temperature
   or breathing rate, so this can't match the early illness warnings of rings and bands
   that measure them.
-- One export a day: if you sleep past the export, the briefing waits for the next export
-  (or **Export now** on the phone).
-- A script that has stopped completely can't email to say so: a missing weekly summary is
-  the sign.
+- One export a day: if you sleep past the export, the briefing waits for the next export.
+- A script that has stopped completely can't email to say so. A late export brings a
+  "waiting" note around midday and a reminder at 3 PM, so a morning with neither is the
+  sign; so is a missing weekly summary, which now comes on its day even without an export.
 - The thresholds were tuned on one person's two months of data. Your tags and the
   "How do you feel?" answers are there so you can check them against yours.
 - It compares you with your own history. It is not medical advice and not a medical

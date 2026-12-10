@@ -44,4 +44,4 @@ How you felt vs the verdict (30 days)        Good  OK  Rough
   EASY                                          0   0      0
   REST                                          0   0      0
 
-Weekly summary. Compares you with your own history. Not medical advice. firstlight 1.2.0
+Weekly summary. Compares you with your own history. Not medical advice. firstlight 1.2.1

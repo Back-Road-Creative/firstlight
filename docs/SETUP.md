@@ -12,17 +12,25 @@ About 10 minutes, once. You need:
 1. Open Health Connect:
    - most Android phones: **Settings → Health Connect** (or Settings → Security & privacy →
      Privacy → Health Connect);
-   - Samsung Galaxy phones: usually **Settings → Apps → Health Connect**, or from the
-     Samsung Health app: **⋮ → Settings → Health Connect**.
+   - Samsung Galaxy phones: Health Connect is part of the system, so it isn't in the apps
+     list. Type **Health Connect** into the search bar at the top of Settings, or go
+     through the Samsung Health app: **⋮ → Settings → Health Connect**.
+   - any phone: searching Settings for **Health Connect** finds it.
 2. Check under **App permissions** that your watch or ring's app is allowed to write
    sleep, heart rate and steps (and blood oxygen, if it offers it).
-3. Open **Manage data → Export and import → Scheduled export**. Choose **Google Drive**,
-   a folder named **HealthConnect** (or any name; see step 2), and **daily**.
+3. Open **Manage data → Export and import → Scheduled export** (some phones call it
+   **Backup and restore**). Choose **Google Drive**, a folder named **HealthConnect** (or
+   any name; see step 2), and **daily**.
+4. So that Android doesn't hold back the upload: **Settings → Apps → Drive → Battery →
+   Unrestricted**.
 
 If your phone has no Scheduled export option, its Health Connect version doesn't offer it
 yet, and this project can't get your data automatically.
 
-The first export may run as soon as you turn it on. Later exports run once a day.
+The first export may run as soon as you turn it on. Later exports run about a day after
+the previous one, not at a fixed time: a late export makes the next one late too, and a
+phone left still and unplugged can hold one back for hours. firstlight learns when yours
+usually arrive and emails a short "waiting" note when one is late.
 
 ## 2. Create the script
 
@@ -93,6 +101,10 @@ them (copy the lines from the new `Config.gs`; anything missing uses its default
 minutes stay off without one of them). Then run **setup** once: it adds the **Nights** tab
 to your tags sheet. Your first check after updating won't resend that morning's email.
 
+**From 1.2.0:** replace `Code.gs`. Two optional settings are new in `Config.gs`:
+`waitingNoteHours` and `waitingNoteLocalHour` (the late-export note; leave them out for
+the defaults). Nothing else to run.
+
 **From 1.0.x:** settings moved out of `Code.gs` into their own file. Note any settings you
 changed, replace `Code.gs`, add `Config.gs` as in step 2.5, put your changes back into it,
 then run **setup** once.
@@ -109,9 +121,12 @@ In the script's **Triggers** page (clock icon), delete the `checkForExport` trig
 | "firstlight: something went wrong" email | The error is in the email. It is sent at most once a day while the problem lasts. Apps Script also lists failed runs under **Executions** |
 | Buttons open a page saying the script can't be found | Deploy the web app (step 3). If they still fail, copy the web app URL from **Deploy → Manage deployments** into `webAppUrl` in `Config.gs` |
 | "No verdict yet": *newest data is over 12 hours old* | Nothing new reached Health Connect. Open your watch's app and check it can still write to Health Connect; if it looks stuck, restart the phone |
-| "No verdict yet": *sleep hasn't reached Health Connect yet* | Your watch app writes sleep after you wake, sometimes hours later. Wait for the next export, or tap **Export now** in Health Connect |
+| "No verdict yet": *sleep hasn't reached Health Connect yet* | Your watch app writes sleep after you wake, sometimes hours later. The briefing follows the next export that has it |
+| "No verdict yet" saying the export was made *before you usually wake* | Exports are running at night, so each misses the night just ended. They run about a day after the last one; restarting the phone after you wake usually moves them later. A scheduled nightly restart may be what moved them |
 | "No verdict yet": *watch probably not worn* | No heart rate between 1 and 5 AM |
-| "No export today" email | Check the phone's Scheduled export is still on. A stalled export has been fixed by restarting the phone |
+| "Waiting for today's export" email | Nothing to do yet: firstlight is running and the export is late. The briefing follows when it arrives |
+| "No export today" email | Search Settings for Health Connect and check Scheduled export is still on, daily, to your folder. Set Drive's battery use to Unrestricted. A stalled export has been fixed by restarting the phone |
+| Weekly "Export timing" line | Exports are drifting before you wake or past midday. A phone restart after you wake has brought them back before |
 | Yellow "Heart rate is N hours behind" | Check your watch is syncing to its app |
 | Several `Health Connect (1).zip`, `(2)`... files | Health Connect sometimes writes a new file. firstlight uses the one with the newest data. Set `keepExportFiles` to tidy old ones |
 | Export over 40 MB warning | Health Connect keeps all history. Removing permissions for apps you don't use, or deleting their old data in Health Connect, keeps it smaller |

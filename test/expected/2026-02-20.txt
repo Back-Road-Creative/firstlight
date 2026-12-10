@@ -38,4 +38,4 @@ Details
   Bedtime spread      0.4 h over 7 nights
   Heart thresholds    raised from 64, high from 66
 
-Rule: heart rate at least 2x your usual spread above normal, with a second signal. Compares you with your own history. Not medical advice. firstlight 1.2.0
+Rule: heart rate at least 2x your usual spread above normal, with a second signal. Compares you with your own history. Not medical advice. firstlight 1.2.1
