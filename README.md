@@ -30,7 +30,8 @@ and the rest is there when you want it.
 - **Honest about its data:** it recognises a real export by its contents, not the file
   date; says why there is no verdict (sync stopped, sleep not written yet, watch not worn);
   warns when heart rate is behind or covers only part of the night; and says openly when
-  late data changed yesterday's verdict.
+  late data changed yesterday's verdict. When the export is late, a short note says it is
+  waiting, so a quiet inbox never leaves you guessing.
 - **Notes that explain:** possible reasons for a raised night, recovery after being sick,
   and red flags for a slow rise in your normal or a small night-time dip.
 - **A weekly summary** on Mondays: the week's verdicts, this week against last, sleep

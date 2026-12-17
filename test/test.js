@@ -139,9 +139,9 @@ test('no verdict, data a day old: says sync or the export stopped, not "watch no
   assert.strictEqual(b.verdict, null); assert.strictEqual(b.noVerdict, 'stale'); assert(/^No verdict yet · /.test(b.subject));
   assert(/Nothing newer reached Health Connect/.test(b.text) && /restart the phone/.test(b.text), b.text);
 });
-test('no verdict, other data current but sleep not written yet: suggests Export now', () => {
+test('no verdict, other data current but sleep not written yet: no Export now advice', () => {
   const b = brief([], EXP, cutoff(EXP, { sleep_session_record_table: EXP - 24 * H, sleep_stages_table: EXP - 24 * H }));
-  assert.strictEqual(b.noVerdict, 'sleep-late'); assert(/hasn't reached Health Connect yet/.test(b.text) && /Export now/.test(b.text), b.text);
+  assert.strictEqual(b.noVerdict, 'sleep-late'); assert(/hasn't reached Health Connect yet/.test(b.text) && !/Export now/.test(b.text), b.text);
 });
 test('no verdict, no heart rate overnight: the watch was probably not worn', () => {
   const n0 = Date.UTC(2026, 1, 20, 1), n1 = Date.UTC(2026, 1, 20, 5);
@@ -248,6 +248,30 @@ test('weekly: export timing and firstlight health when given', () => {
   assert(/Exports\s+2 on 2 of 7 days, arriving 10:20 AM to 10:38 AM/.test(w), w);
   assert(/Last night included\s+on 1 of those 2 days/.test(w) && /firstlight checks\s+ran on 7 of the last 7 days/.test(w));
   assert(/Export size\s+25\.4 MB unzipped; about 8 months/.test(w) && /Doctor summary \(90 days\): .*\?report=90/.test(w));
+});
+test('weekly: a forced rerun of the same export is counted once', () => {
+  const t = Date.UTC(2026, 2, 6, 10, 38), log = [{ kind: 'briefing', file: 'a.zip', exportMs: t, ageH: 0 }, { kind: 'briefing', file: 'a.zip', exportMs: t, ageH: 0 }];
+  const w = E.buildWeekly(r, [], { log }).text;
+  assert(/Exports\s+1 on 1 of 7 days/.test(w), w);
+});
+test('weekly: says when exports arrive before you wake, or after midday', () => {
+  const at = (h, m) => [4, 5, 6].map(d => ({ kind: 'briefing', file: 'f' + d, exportMs: Date.UTC(2026, 2, d, h, m) }));
+  const early = E.buildWeekly(r, [], { log: at(3, 5) }).text, late = E.buildWeekly(r, [], { log: at(14, 10) }).text, usual = E.buildWeekly(r, [], { log: at(9, 30) }).text;
+  assert(/Export timing\s+usually 3:05 AM, before you wake/.test(early), early);
+  assert(/Export timing\s+usually 2:10 PM, after midday/.test(late), late);
+  assert(!/Export timing/.test(usual), usual);
+});
+test('usual export time is learned from distinct exports in the last 14 days', () => {
+  const day = E.isoToDay('2026-03-06'), row = (d, h, m, f) => ({ file: f || 'x' + d, exportMs: Date.UTC(2026, 2, d, h, m) });
+  assert.strictEqual(E.usualExportMinute([row(5, 9, 0), row(5, 9, 0, 'x5')], 0, day), null, 'one export, logged twice, is not enough');
+  assert.strictEqual(E.usualExportMinute([row(4, 9, 0), row(5, 10, 0), row(6, 9, 30), row(6, 9, 30, 'x6')], 0, day), 570);
+  assert.strictEqual(E.usualExportMinute([row(4, 9, 0), row(5, 10, 0), row(6, 9, 30)], 3600, day), 630, 'local time');
+});
+test('no verdict: an export made before you wake says so', () => {
+  const t = Date.UTC(2026, 1, 20, 3, 5);
+  const b = brief([], t, cutoff(t, { sleep_session_record_table: t - 24 * H, sleep_stages_table: t - 24 * H }));
+  assert.strictEqual(b.noVerdict, 'sleep-late', b.text);
+  assert(/made at 3:05 AM, before you usually wake/.test(b.text), b.text);
 });
 test('email carries all eight buttons', () => {
   const h = brief().html; for (const t of ['Good', 'OK', 'Rough', 'Sick', 'Alcohol', 'Late%20meal', 'Stress', 'Travel']) assert(h.includes('?tag=' + t + '&amp;date=2026-02-20'), t);
@@ -437,7 +461,51 @@ test('Apps Script: an old file that Drive marks modified is not a new export; th
   env.addFile('Health Connect (1).zip', Date.UTC(2026, 2, 6, 15, 36), exportAt(day2)); env.now = Date.UTC(2026, 2, 6, 15, 40);
   c.checkForExport(); assert(/^(GO|EASY|REST) · Sleep .* · Fri Mar 6$/.test(env.sent[n + 1].s), env.sent[n + 1].s);
   const log = env.nights.slice(1).map(x => x[1] + ' ' + x[2] + ' ' + x[11]);
-  assert.deepStrictEqual(log, ['briefing 2026-03-05 Health Connect.zip', 'briefing 2026-03-06 Health Connect (1).zip']);
+  assert.deepStrictEqual(log, ['briefing 2026-03-05 Health Connect.zip', 'no-export 2026-03-06 ', 'briefing 2026-03-06 Health Connect (1).zip']);
+});
+test('Apps Script: a late export gets a waiting note, then the reminder, each once and logged', () => {
+  const day1 = Date.UTC(2026, 2, 5, 9, 0);
+  const env = appsScript({ db: exportAt(day1), now: day1 + 30 * 60e3 }), c = env.ctx;
+  env.lastUpdated = day1; c.setup(); const n = env.sent.length;
+  env.now = Date.UTC(2026, 2, 6, 11, 50); c.checkForExport(); assert.strictEqual(env.sent.length, n, 'too early for the note');
+  env.now = Date.UTC(2026, 2, 6, 12, 5); c.checkForExport(); c.checkForExport();
+  assert.strictEqual(env.sent.length, n + 1); const w = env.sent[n];
+  assert.strictEqual(w.s, "firstlight: waiting for today's export");
+  assert(/firstlight is running: it checked at 12:05 PM/.test(w.t) && /The last one arrived Thu Mar 5 at 9:00 AM/.test(w.t) && /reminder/.test(w.t), w.t);
+  env.now = Date.UTC(2026, 2, 6, 15, 5); c.checkForExport(); c.checkForExport();
+  assert.strictEqual(env.sent.length, n + 2); const a = env.sent[n + 1];
+  assert.strictEqual(a.s, 'firstlight: no export today');
+  assert(/Scheduled export is on/.test(a.t) && /Drive > Battery: set it to Unrestricted/.test(a.t) && /restart the phone/.test(a.t) && !/Export now/.test(a.t), a.t);
+  assert.deepStrictEqual(env.nights.slice(1).map(x => x[1] + ' ' + x[2]), ['briefing 2026-03-05', 'waiting 2026-03-06', 'no-export 2026-03-06']);
+});
+test('Apps Script: the waiting note follows the usual export time once there is history', () => {
+  const env = appsScript(), c = env.ctx; c.setup();
+  vm.runInContext("HB_CONFIG.waitingNoteHours = 2;", c);
+  ['2026-03-03T09:00:00Z', '2026-03-04T09:10:00Z', '2026-03-05T08:50:00Z'].forEach((t, k) =>
+    env.nights.push(['', 'briefing', t.slice(0, 10), 'GO', '', '', '', '', '', '', 'yes', 'f' + k, t, '', '', '', '']));
+  env.props.lastExportDay = '2026-03-05';
+  env.now = Date.UTC(2026, 2, 7, 10, 55); c.checkForExport(); const n = env.sent.length;
+  env.now = Date.UTC(2026, 2, 7, 10, 59); c.checkForExport(); assert.strictEqual(env.sent.length, n, 'before 11:00');
+  env.now = Date.UTC(2026, 2, 7, 11, 2); c.checkForExport();
+  assert.strictEqual(env.sent.length, n + 1); assert(/usually arrives around 9:00 AM/.test(env.sent[n].t), env.sent[n].t);
+});
+test('Apps Script: the weekly summary still comes on its day when no export does', () => {
+  const day1 = Date.UTC(2026, 2, 5, 9, 0);
+  const env = appsScript({ db: exportAt(day1), now: day1 + 30 * 60e3 }), c = env.ctx;
+  vm.runInContext("HB_CONFIG.weeklySummaryDay = 'Fri';", c);
+  env.lastUpdated = day1; c.setup(); const n = env.sent.length;
+  env.now = Date.UTC(2026, 2, 6, 15, 5); c.checkForExport(); c.checkForExport();
+  assert.deepStrictEqual(env.sent.slice(n).map(m => m.s.split(' · ')[0]), [env.sent[n].s.split(' · ')[0], 'firstlight: no export today']);
+  assert(/^Week to /.test(env.sent[n].s), env.sent[n].s);
+  env.addFile('Health Connect (1).zip', Date.UTC(2026, 2, 6, 15, 36), exportAt(Date.UTC(2026, 2, 6, 9, 0))); env.now = Date.UTC(2026, 2, 6, 15, 40);
+  c.checkForExport(); assert.strictEqual(env.sent.filter(m => /^Week to/.test(m.s)).length, 1, 'not sent twice');
+});
+test('Apps Script: running setup again does not resend the briefing', () => {
+  const env = appsScript(), c = env.ctx;
+  c.setup(); const n = env.sent.length; c.setup();
+  assert.deepStrictEqual(env.sent.slice(n).map(m => m.s), ['firstlight: Setup check']);
+  assert(/already running/.test(env.sent[n].t) && /sendNow/.test(env.sent[n].t), env.sent[n].t);
+  assert.strictEqual(env.nights.length, 2, 'one log row');
 });
 test('Apps Script: upgrading from 1.1 does not resend the morning email', () => {
   const env = appsScript(), c = env.ctx;

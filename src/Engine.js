@@ -48,6 +48,24 @@ function shortDate(d) { var t = new Date(d * DAY); return MON[t.getUTCMonth()] +
 function dowOf(d) { return DOW[new Date(d * DAY).getUTCDay()]; }
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
 function minutesOfDay(ms, offSec) { var t = new Date(ms + (offSec || 0) * 1000); return t.getUTCHours() * 60 + t.getUTCMinutes(); }
+
+/** Log rows that record an export, each export once (a forced rerun logs the same export again). */
+function distinctExports(log) {
+  var seen = {}, out = [];
+  (log || []).forEach(function (r) {
+    if (!r.exportMs) return;
+    var k = (r.file || '') + '@' + r.exportMs;
+    if (!seen[k]) { seen[k] = true; out.push(r); }
+  });
+  return out;
+}
+
+/** The usual local time (minutes after midnight) exports arrived over the 14 days to `today`, or null with fewer than 3. */
+function usualExportMinute(log, offSec, today) {
+  var mins = distinctExports(log).filter(function (r) { var d = epochDay(r.exportMs, offSec); return d > today - 14 && d <= today; })
+    .map(function (r) { return minutesOfDay(r.exportMs, offSec); });
+  return mins.length >= 3 ? Math.round(median(mins)) : null;
+}
 function clock(min) {
   min = ((Math.round(min) % 1440) + 1440) % 1440;
   var h = Math.floor(min / 60), m = min % 60, ap = h < 12 ? 'AM' : 'PM';
@@ -626,7 +644,11 @@ function buildBriefing(reader, tags, opts) {
     } else {
       kind = 'sleep-late';
       lines = ['Last night\'s sleep hasn\'t reached Health Connect yet. Other data is up to date' + (newest != null ? ' (newest from ' + whenLabel(newest, N.off) + ')' : '') + '.',
-        'Samsung Health usually writes sleep soon after you wake, but sometimes hours later. firstlight sends the briefing when an export has it. To get it sooner, tap Export now in Health Connect (Export and import).', latest];
+        'Samsung Health usually writes sleep soon after you wake, but sometimes hours later. firstlight sends the briefing as soon as an export has it.', latest];
+      var wakes = nights.slice(-7).map(function (n) { return n.wakeMin; }).filter(function (x) { return x != null; });
+      var expMin = minutesOfDay(exportMs, N.off), usualWake = wakes.length >= 3 ? median(wakes) : null;
+      if (usualWake != null && expMin < usualWake - 30)
+        lines.splice(1, 0, 'This export was made at ' + clock(expMin) + ', before you usually wake (' + clock(usualWake) + '), so it could not include last night. If exports keep arriving this early, see Troubleshooting in the setup guide.');
     }
     var r = finish(simpleView('No verdict yet', lines, d0, N.off), 'no-verdict');
     r.noVerdict = kind;
@@ -784,7 +806,7 @@ function buildWeekly(reader, tags, opts) {
 
   // firstlight itself: exports, data, checks
   var system = [], log = opts.log || [], H = opts.health || {};
-  var exp = log.filter(function (r) { return r.exportMs && epochDay(r.exportMs, off) > today - 7 && epochDay(r.exportMs, off) <= today; });
+  var exp = distinctExports(log).filter(function (r) { return epochDay(r.exportMs, off) > today - 7 && epochDay(r.exportMs, off) <= today; });
   if (exp.length) {
     var mins = exp.map(function (r) { return minutesOfDay(r.exportMs, off); });
     var expDays = {}, briefDays = {};
@@ -793,6 +815,13 @@ function buildWeekly(reader, tags, opts) {
     system.push(['Last night included', 'on ' + Object.keys(briefDays).length + ' of those ' + Object.keys(expDays).length + ' days']);
     var ages = exp.map(function (r) { return r.ageH; }).filter(function (x) { return x != null; });
     if (ages.length) system.push(['Data age at export', 'newest data ' + hoursText(Math.min.apply(null, ages)) + ' to ' + hoursText(Math.max.apply(null, ages)) + ' old']);
+    if (exp.length >= 3) {
+      var usualExp = median(mins), usualWake = tt.wake.length ? median(tt.wake) : null;
+      if (usualWake != null && usualExp < usualWake)
+        system.push(['Export timing', 'usually ' + clock(usualExp) + ', before you wake (' + clock(usualWake) + '), so each export misses the night just ended. Exports run about a day after the last one; a phone restart can move them']);
+      else if (usualExp >= 12 * 60)
+        system.push(['Export timing', 'usually ' + clock(usualExp) + ', after midday. Exports run about a day after the last one, so a late one makes the next late too; a phone restart after you wake has brought a late export through before']);
+    }
   }
   if (H.checkDays != null) system.push(['firstlight checks', 'ran on ' + H.checkDays + ' of the last 7 days']);
   if (H.sizeMB != null) {
@@ -889,7 +918,7 @@ function inspectExport(reader) {
   };
 }
 
-if (typeof module !== 'undefined') module.exports = { buildBriefing: buildBriefing, buildWeekly: buildWeekly, buildReport: buildReport, inspectExport: inspectExport,
+if (typeof module !== 'undefined') module.exports = { buildBriefing: buildBriefing, usualExportMinute: usualExportMinute, distinctExports: distinctExports, buildWeekly: buildWeekly, buildReport: buildReport, inspectExport: inspectExport,
   exportFreshness: exportFreshness, effortModel: effortModel, hrCoverage: hrCoverage,
   buildNights: buildNights, loadData: loadData, dayToIso: dayToIso, isoToDay: isoToDay,
   _setSettings: function () { SETTINGS = settings_(); } };
